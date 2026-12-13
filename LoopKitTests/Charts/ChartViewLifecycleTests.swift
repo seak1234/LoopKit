@@ -1,9 +1,44 @@
 import XCTest
 import UIKit
 import SwiftCharts
+import LoopKit
 @testable import LoopKitUI
 
 class ChartViewLifecycleTests: XCTestCase {
+    @MainActor
+    func testReleasingChartOnBackgroundQueueRemovesCurrentValueMarkerOnMainThread() async throws {
+        let chartView = RemovalObservingChartView(frame: CGRect(x: 0, y: 0, width: 320, height: 180))
+        let chart = Locked<Chart?>(nil)
+        let marker: UIView
+        do {
+            let layer = ChartCurrentValueCircleLayer(
+                xAxis: ChartAxisX(first: 0, last: 10, firstScreen: 0, lastScreen: 320),
+                yAxis: ChartAxisY(first: 0, last: 10, firstScreen: 180, lastScreen: 0),
+                chartPoint: ChartPoint(x: ChartAxisValueDouble(5), y: ChartAxisValueDouble(5)),
+                itemSize: CGSize(width: 9, height: 9),
+                fillColor: .blue
+            )
+            chart.value = Chart(view: chartView, settings: ChartSettings(), layers: [layer])
+            marker = try XCTUnwrap(layer.circleView)
+        }
+        XCTAssertTrue(marker.superview === chartView)
+
+        let removed = expectation(description: "Current value marker removed")
+        chartView.onRemoveSubview = { subview in
+            guard subview === marker else { return }
+            XCTAssertTrue(Thread.isMainThread)
+            removed.fulfill()
+        }
+
+        // Keep the view alive while the chart and its layer are released off main.
+        DispatchQueue.global().async(execute: DispatchWorkItem {
+            chart.value = nil
+        })
+        await fulfillment(of: [removed], timeout: 2)
+        XCTAssertNil(marker.superview)
+        chartView.onRemoveSubview = nil
+    }
+
     func testOutgoingCellCannotRemoveChartFromReplacementCell() {
         let frame = CGRect(x: 0, y: 0, width: 320, height: 180)
         let chart = UIView(frame: frame)
@@ -125,6 +160,15 @@ class ChartViewLifecycleTests: XCTestCase {
         cell.titleLabel = title
         cell.subtitleLabel = subtitle
         return cell
+    }
+}
+
+private final class RemovalObservingChartView: ChartBaseView {
+    var onRemoveSubview: ((UIView) -> Void)?
+
+    override func willRemoveSubview(_ subview: UIView) {
+        super.willRemoveSubview(subview)
+        onRemoveSubview?(subview)
     }
 }
 

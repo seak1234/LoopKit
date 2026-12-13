@@ -377,7 +377,16 @@ public final class ChartCurrentValueCircleLayer: ChartCoordsSpaceLayer {
     }
 
     deinit {
-        circleView?.removeFromSuperview()
+        guard let circleView = circleView else { return }
+
+        // The last reference to the chart can be released on a background queue.
+        if Thread.isMainThread {
+            circleView.removeFromSuperview()
+        } else {
+            DispatchQueue.main.async {
+                circleView.removeFromSuperview()
+            }
+        }
     }
 }
 
